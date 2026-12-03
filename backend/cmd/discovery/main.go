@@ -61,14 +61,7 @@ func run() error {
 	healthServer := health.NewServer()
 	healthpb.RegisterHealthServer(server, healthServer)
 	ready := func(context.Context) error {
-		// Ordinary discovery does not require Voting. Keep its endpoints
-		// available during a Voting outage; only the board request fails.
-		for _, name := range []string{"identity", "content"} {
-			if conns[name].GetState() != connectivity.Ready {
-				return errors.New("dependency unavailable")
-			}
-		}
-		return nil
+		return dependenciesReady(conns)
 	}
 	healthServer.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
 	probe := runtime.Health(platform.Value("HEALTH_LISTEN", ":8081"), ready)
@@ -106,4 +99,17 @@ func run() error {
 	defer done()
 	probe.Shutdown(stop)
 	return e
+}
+
+func dependenciesReady(conns map[string]*grpc.ClientConn) error {
+	// Ordinary discovery does not require Voting. Keep its endpoints
+	// available during a Voting outage; only the board request fails.
+	for _, name := range []string{"identity", "content"} {
+		// Idle connections need waking even while readiness keeps traffic away.
+		conns[name].Connect()
+		if conns[name].GetState() != connectivity.Ready {
+			return errors.New("dependency unavailable")
+		}
+	}
+	return nil
 }
